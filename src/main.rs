@@ -1008,8 +1008,9 @@ async fn create_socket(hedgedoc_url: &str) -> (Box<dyn Socket>, mpsc::Receiver<(
 
     // HedgeDoc updated their Socket.IO version from 2 to 4 in 2025.
     // The first version to use version 4 is HedgeDoc 1.10.4.
+    // Some servers seem to run a Git version, assume it's new enough.
     let uses_socketio_v4 =
-        version_compare::compare_to(version, "1.10.4", version_compare::Cmp::Ge).unwrap();
+        version_compare::compare_to(version, "1.10.4", version_compare::Cmp::Ge).unwrap_or(true);
 
     let socket: Box<dyn Socket> = if uses_socketio_v4 {
         Box::new(
