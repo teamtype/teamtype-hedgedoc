@@ -154,6 +154,7 @@ struct Log<Forward, Backward> {
 }
 
 impl<Forward, Backward> Log<Forward, Backward> {
+    #[allow(unused)]
     fn new(file_path: &str) -> Self {
         Self {
             buffered_transmits_from_io: VecDeque::new(),
@@ -1070,10 +1071,11 @@ impl HedgedocEnd {
     async fn new(url: String) -> Self {
         let (socket, rx) = create_socket(&url).await;
 
-        let hedgedoc_pipeline = glue![Log::new("/tmp/hedgedoclog"), HedgedocBinding::default()];
         let truth = Truth::default();
         let ot = OneSidedOT::default();
-        let pipe = glue![ot, truth, Flip::new(hedgedoc_pipeline)];
+        let hedgedoc = HedgedocBinding::default();
+
+        let pipe = glue![ot, truth, Flip::new(hedgedoc)];
 
         Self {
             socket,
@@ -1088,7 +1090,6 @@ async fn main() {
     let mut editor_protocol = glue![
         ContentLengthCodec::default(),
         AutoAcceptingJsonRpc::default(),
-        Log::new("/tmp/editorlog")
     ];
 
     let mut buf = vec![0; 1024];
