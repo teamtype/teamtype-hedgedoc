@@ -12,10 +12,6 @@ Configuration in the Neovim Teamtype plugin (for Lazy):
     init = function()
         local teamtype = require("teamtype")
 
-        -- Disable netrw, otherwise nvim will *download* URLs!! :O
-        vim.g.loaded_netrwPlugin = 1
-        vim.g.loaded_netrw = 1
-
         teamtype.config("hedgedoc", {
             cmd = {
                 os.getenv("HOME") .. "/path/to/teamtype-hedgedoc/target/release/teamtype-hedgedoc"
@@ -28,11 +24,26 @@ Configuration in the Neovim Teamtype plugin (for Lazy):
             end,
         })
         teamtype.enable("hedgedoc")
+
+        -- Disable two mechanism that would *download* URLs when opening them:
+
+        -- Disable netrw, for Neovim < 0.12.
+        vim.g.loaded_netrwPlugin = 1
+        vim.g.loaded_netrw = 1
+
+        -- Disable vim.net.request() callback, for Neovim >= 0.12.
+        vim.api.nvim_create_autocmd("SourcePost", {
+            pattern = "*/runtime/plugin/net.lua",
+            callback = function()
+                vim.api.nvim_create_augroup("nvim.net.remotefile", {clear = true})
+                vim.api.nvim_del_augroup_by_name("nvim.net.remotefile")
+            end
+        })
     end
 ```
 
 Open with:
 
 ```
-nvim https://md.ha.si/test
+nvim <url>
 ```
