@@ -21,3 +21,6 @@ dissimilar = "1"
 regex = "1.12.3"
 version-compare = "0.2.1"
 async-trait = "0.1.89"
+
+[dev-dependencies]
+pretty_assertions = "1.4.1"

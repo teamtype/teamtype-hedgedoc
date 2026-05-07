@@ -27,6 +27,13 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc;
 
+use crate::utf16::{
+    TextDelta16, try_from_utf16_offset, try_pos_from_utf16_offset, try_pos_to_utf16_offset,
+    try_to_utf16_offset,
+};
+
+mod utf16;
+
 trait Pipe<InputFromIO, InputToIO, OutputFromIO, OutputToIO> {
     fn handle_input_from_io(&mut self, message: InputFromIO);
     fn handle_input_to_io(&mut self, message: InputToIO);
@@ -389,6 +396,8 @@ struct TwoSidedOT {
     state: OTState,
     // Content that we think the client has.
     content: String,
+    // Content before applying our buffer, used for UTF-16 transformation.
+    content_before_buffer: String,
     // Last revision acked by the server.
     revision: u64,
     // Has been sent to the server, but hasn't been acknowledged yet.
@@ -397,27 +406,39 @@ struct TwoSidedOT {
 }
 
 impl TwoSidedOT {
+    fn set_content(&mut self, content: &str) {
+        self.content = content.to_string();
+        self.content_before_buffer = content.to_string();
+    }
+
     // The client makes an edit.
     // Returns the delta to send to the server, if any
-    fn apply_client(&mut self, delta: TextDelta) -> Option<TextDelta> {
-        self.content = OTServer::force_apply(&self.content, delta.clone().into());
-
-        match self.state {
+    fn apply_client(&mut self, delta: TextDelta) -> Option<TextDelta16> {
+        let result = match self.state {
             OTState::Synchronized => {
                 self.state = OTState::AwaitingConfirm;
                 self.outstanding = delta.clone();
-                Some(delta)
+                dbg!(&delta);
+                dbg!(&self.content);
+                let delta16 = TextDelta16::try_from_32(&delta, &self.content).unwrap();
+                dbg!(&delta16);
+                Some(delta16)
             }
             OTState::AwaitingConfirm => {
-                self.buffer = self.buffer.clone().compose(delta);
+                self.buffer = self.buffer.clone().compose(delta.clone());
                 None
             }
-        }
+        };
+
+        self.content = OTServer::force_apply(&self.content, delta.clone().into());
+        self.content_before_buffer = self.content.clone();
+
+        result
     }
 
     // The server sends us an edit.
     // Returns the delta to apply to the document.
-    fn apply_server(&mut self, delta: TextDelta, revision: u64) -> TextDelta {
+    fn apply_server(&mut self, delta16: TextDelta16, revision: u64) -> TextDelta {
         if revision != self.revision + 1 {
             panic!("Unexpected revision");
         }
@@ -425,19 +446,45 @@ impl TwoSidedOT {
 
         match self.state {
             OTState::Synchronized => {
+                let delta = delta16.try_to_32(&self.content).unwrap();
                 self.content = OTServer::force_apply(&self.content, delta.clone().into());
+                self.content_before_buffer = self.content.clone();
                 delta
             }
             OTState::AwaitingConfirm => {
                 let ops = vec![self.outstanding.clone().into(), self.buffer.clone().into()];
 
-                let (delta2, ops) = teamtype::ot::transform_through_operations(delta.into(), &ops);
+                //
+                //                   /\
+                //          delta2  /  \  outstanding
+                //                 /    \
+                //                 \    /\
+                //  outstanding'    \  *  \   buffer      (* = delta3)
+                //                   \/    \
+                //                    \    /
+                //         buffer'     \  /  delta
+                //                      \/
+                //
+
+                // delta16 is based on the current content!
+                let delta = delta16.try_to_32(&self.content).unwrap();
+
+                let (delta2, ops) =
+                    teamtype::ot::transform_through_operations(delta.clone().into(), &ops);
 
                 assert_eq!(ops.len(), 2);
                 self.outstanding = ops[0].clone().into();
                 self.buffer = ops[1].clone().into();
 
                 self.content = OTServer::force_apply(&self.content, delta2.clone());
+
+                // Transform content_before_buffer.
+                let (delta3, _) = teamtype::ot::transform_through_operations(
+                    delta.into(),
+                    &[self.outstanding.clone().into()],
+                );
+                self.content_before_buffer =
+                    OTServer::force_apply(&self.content_before_buffer, delta3.clone());
 
                 delta2.into()
             }
@@ -446,7 +493,7 @@ impl TwoSidedOT {
 
     // The server acknowledges an edit from us.
     // Returns the delta to send to the server, if any.
-    fn server_ack(&mut self, revision: u64) -> Option<TextDelta> {
+    fn server_ack(&mut self, revision: u64) -> Option<TextDelta16> {
         match self.state {
             OTState::Synchronized => {
                 panic!("Nothing to ack");
@@ -462,14 +509,27 @@ impl TwoSidedOT {
                     self.state = OTState::Synchronized;
                     None
                 } else {
+                    self.content_before_buffer = OTServer::force_apply(
+                        &self.content_before_buffer,
+                        self.outstanding.clone().into(),
+                    );
+
                     let buffer = self.buffer.clone();
                     self.outstanding = self.buffer.clone();
                     self.buffer = TextDelta::default();
-                    Some(buffer)
+
+                    let buffer16 =
+                        TextDelta16::try_from_32(&buffer, &self.content_before_buffer).unwrap();
+
+                    Some(buffer16)
                 }
             }
         }
     }
+}
+
+fn get_nth_line(s: &str, n: usize) -> Option<&str> {
+    s.split("\n").nth(n)
 }
 
 #[derive(Default)]
@@ -492,19 +552,19 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
         match event.as_str() {
             "operation" => {
                 // TODO: Move this conversion to types.rs.
-                let mut delta = TextDelta::default();
+                let mut delta16 = TextDelta16::default();
                 for component in data[2].as_array().unwrap() {
                     match component {
                         serde_json::Value::Number(n) => {
                             let n = n.as_i64().unwrap();
                             if n > 0 {
-                                delta.retain(n as usize);
+                                delta16.retain(n as usize);
                             } else {
-                                delta.delete((-n) as usize);
+                                delta16.delete((-n) as usize);
                             }
                         }
                         serde_json::Value::String(s) => {
-                            delta.insert(s);
+                            delta16.insert(s);
                         }
                         _ => {
                             panic!("unexpected component");
@@ -513,7 +573,7 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                 }
 
                 let revision = data[1].as_u64().unwrap();
-                let delta_to_document = self.ot.apply_server(delta, revision);
+                let delta_to_document = self.ot.apply_server(delta16, revision);
 
                 let message = ComponentMessage::Edit {
                     file_path: RelativePath::new("file"),
@@ -530,7 +590,7 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                         content: content.to_string(),
                     };
                     self.buffered_transmits_to_editor.push_back(open);
-                    self.ot.content = content.to_string();
+                    self.ot.set_content(&content);
                 }
                 if let Some(n) = map.get("revision") {
                     self.ot.revision = n.as_u64().unwrap();
@@ -545,15 +605,19 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                 // parse the format
                 let cursor = map.get("cursor").unwrap().as_object().unwrap();
                 let line = cursor.get("line").unwrap().as_u64().unwrap() as usize;
-                let ch = cursor.get("ch").unwrap().as_u64().unwrap() as usize;
+                let ch_utf16 = cursor.get("ch").unwrap().as_u64().unwrap() as usize;
+
+                let content = get_nth_line(&self.ot.content, line).unwrap();
+                let ch_utf32 = try_from_utf16_offset(ch_utf16, content).unwrap();
+
                 let range = Range {
                     start: Position {
                         line,
-                        character: ch,
+                        character: ch_utf32,
                     },
                     end: Position {
                         line,
-                        character: ch,
+                        character: ch_utf32,
                     },
                 };
 
@@ -580,9 +644,9 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                             let head = range.get("head").unwrap().as_u64().unwrap() as usize;
 
                             let anchor_row_col =
-                                Position::try_from_offset(anchor, &self.ot.content).unwrap();
+                                try_pos_from_utf16_offset(anchor, &self.ot.content).unwrap();
                             let head_row_col =
-                                Position::try_from_offset(head, &self.ot.content).unwrap();
+                                try_pos_from_utf16_offset(head, &self.ot.content).unwrap();
 
                             Range {
                                 start: anchor_row_col,
@@ -633,9 +697,13 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                 ..
             } => {
                 let range = ranges[0].clone();
+                let pos = range.end;
+                let line = get_nth_line(&self.ot.content, pos.line).unwrap();
+                let ch_16 = try_to_utf16_offset(pos.character, line).unwrap();
+
                 let message = json!({
-                    "line": range.end.line as u64,
-                    "ch": range.end.character as u64,
+                    "line": pos.line as u64,
+                    "ch": ch_16,
                     "sticky": "after",
                     "xRel": 3.25, // ???
                 });
@@ -648,8 +716,10 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                 let ranges: Vec<_> = ranges
                     .iter()
                     .map(|range| {
-                        let start_offset = range.start.try_to_offset(&self.ot.content).unwrap();
-                        let end_offset = range.end.try_to_offset(&self.ot.content).unwrap();
+                        let start_offset =
+                            try_pos_to_utf16_offset(&range.start, &self.ot.content).unwrap();
+                        let end_offset =
+                            try_pos_to_utf16_offset(&range.end, &self.ot.content).unwrap();
                         json!({"anchor": start_offset, "head": end_offset})
                     })
                     .collect();
@@ -665,7 +735,7 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
 }
 
 impl HedgedocBinding {
-    fn send_to_hedgedoc(&mut self, delta: &TextDelta) {
+    fn send_to_hedgedoc(&mut self, delta: &TextDelta16) {
         let json_delta = delta_to_json(delta);
         self.buffered_transmits_to_hedgedoc.push_back((
             "operation".to_string(),
@@ -683,7 +753,7 @@ fn is_empty(delta: &TextDelta) -> bool {
     matches!(delta.0[..], [] | [TextOp::Retain(_)])
 }
 
-fn delta_to_json(delta: &TextDelta) -> serde_json::Value {
+fn delta_to_json(delta: &TextDelta16) -> serde_json::Value {
     let mut text = Vec::new();
     for op in &delta.0 {
         match op {
