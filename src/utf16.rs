@@ -80,8 +80,13 @@ impl TextDelta16 {
 // From UTF-16 offset to UTF-32 offset.
 pub fn try_from_utf16_offset(n: usize, content: &str) -> Result<usize> {
     let until_n_16: Vec<u16> = content.encode_utf16().take(n).collect();
-    let until_n = String::from_utf16(&until_n_16)?;
-    Ok(until_n.chars().count())
+    if let Ok(until_n) = String::from_utf16(&until_n_16) {
+        Ok(until_n.chars().count())
+    } else {
+        // "Second chance": Is the position inside of a UTF-16 pair?
+        let until_n = String::from_utf16(&until_n_16[0..(until_n_16.len() - 1)])?;
+        Ok(until_n.chars().count())
+    }
 }
 
 // From UTF-32 offset to UTF-16 offset.
@@ -175,6 +180,13 @@ mod tests {
         assert_eq!(try_from_utf16_offset(4, "xxxx").unwrap(), 4);
 
         assert_eq!(try_to_utf16_offset(3, "x🥕🥕").unwrap(), 5);
+    }
+
+    #[test]
+    fn offset_quirky() {
+        // In "Vim" mode, HedgeDoc can send positions inside of UTF-16 code units.
+        // Still report a sensible position.
+        assert_eq!(try_from_utf16_offset(1, "🥕").unwrap(), 0);
     }
 
     #[test]

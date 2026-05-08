@@ -418,10 +418,7 @@ impl TwoSidedOT {
             OTState::Synchronized => {
                 self.state = OTState::AwaitingConfirm;
                 self.outstanding = delta.clone();
-                dbg!(&delta);
-                dbg!(&self.content);
                 let delta16 = TextDelta16::try_from_32(&delta, &self.content).unwrap();
-                dbg!(&delta16);
                 Some(delta16)
             }
             OTState::AwaitingConfirm => {
@@ -643,6 +640,8 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                             let anchor = range.get("anchor").unwrap().as_u64().unwrap() as usize;
                             let head = range.get("head").unwrap().as_u64().unwrap() as usize;
 
+                            // In "Vim" mode, Hedgedoc can send cursor positions "inside" of
+                            // UTF-16 pairs. Ignore these if the conversion doesn't work.
                             let anchor_row_col =
                                 try_pos_from_utf16_offset(anchor, &self.ot.content).unwrap();
                             let head_row_col =
@@ -707,8 +706,6 @@ impl Pipe<(String, Payload), ComponentMessage, ComponentMessage, (String, Payloa
                     "sticky": "after",
                     "xRel": 3.25, // ???
                 });
-                //https://md.ha.si/socket.io/?noteId=test&EIO=3&transport=polling&t=PJDp9Jn&sid=8LNDtCS1OEzstE25ADiw
-                //65:42["cursor focus",{"line":3,"ch":7,"sticky":"after","xRel":3.25}]68:42["cursor activity",{"line":3,"ch":7,"sticky":"after","xRel":3.25}]
                 self.buffered_transmits_to_hedgedoc
                     .push_back(("cursor activity".to_string(), vec![message]));
 
