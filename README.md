@@ -1,3 +1,9 @@
+<!--
+SPDX-FileCopyrightText: 2026 blinry <mail@blinry.org>
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
 # Teamtype-HedgeDoc bridge prototype
 
 This bridge allows you to edit HedgeDoc documents using any editor with a Teamtype plugin.

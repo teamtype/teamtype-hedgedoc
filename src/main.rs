@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 blinry <mail@blinry.org>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;

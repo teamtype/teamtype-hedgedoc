@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: 2026 blinry <mail@blinry.org>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 use anyhow::Result;
 /// A TextDelta with UTF-16 positions. Teamtype uses UTF-32 positions elsewhere.
 use teamtype::types::{Position, TextDelta, TextOp};
