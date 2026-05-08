@@ -414,23 +414,25 @@ impl TwoSidedOT {
     // The client makes an edit.
     // Returns the delta to send to the server, if any
     fn apply_client(&mut self, delta: TextDelta) -> Option<TextDelta16> {
-        let result = match self.state {
+        match self.state {
             OTState::Synchronized => {
                 self.state = OTState::AwaitingConfirm;
                 self.outstanding = delta.clone();
                 let delta16 = TextDelta16::try_from_32(&delta, &self.content).unwrap();
+
+                self.content = OTServer::force_apply(&self.content, delta.clone().into());
+                self.content_before_buffer = self.content.clone();
+
                 Some(delta16)
             }
             OTState::AwaitingConfirm => {
                 self.buffer = self.buffer.clone().compose(delta.clone());
+
+                self.content = OTServer::force_apply(&self.content, delta.clone().into());
+
                 None
             }
-        };
-
-        self.content = OTServer::force_apply(&self.content, delta.clone().into());
-        self.content_before_buffer = self.content.clone();
-
-        result
+        }
     }
 
     // The server sends us an edit.
@@ -453,13 +455,13 @@ impl TwoSidedOT {
 
                 //
                 //                   /\
-                //          delta2  /  \  outstanding
+                //          delta   /  \  outstanding
                 //                 /    \
                 //                 \    /\
                 //  outstanding'    \  *  \   buffer      (* = delta3)
                 //                   \/    \
                 //                    \    /
-                //         buffer'     \  /  delta
+                //         buffer'     \  /  delta2
                 //                      \/
                 //
 
@@ -504,11 +506,14 @@ impl TwoSidedOT {
 
                 if is_empty(&self.buffer) {
                     self.state = OTState::Synchronized;
+                    self.outstanding = TextDelta::default();
                     None
                 } else {
+                    // Before: A (=outstanding) -> (content_before_buffer) -> B (=buffer)
+                    // After: B (=outstanding) -> (content_before_buffer) / buffer is empty
                     self.content_before_buffer = OTServer::force_apply(
                         &self.content_before_buffer,
-                        self.outstanding.clone().into(),
+                        self.buffer.clone().into(),
                     );
 
                     let buffer = self.buffer.clone();
