@@ -1,4 +1,12 @@
-# Teamtype-Hedgedoc bridge prototype
+# Teamtype-HedgeDoc bridge prototype
+
+This bridge allows you to edit HedgeDoc documents using any editor with a Teamtype plugin.
+
+**Note: This is still buggy. Don't use in production.**
+
+## Setup
+
+### Bridge (this repo)
 
 To build:
 
@@ -6,7 +14,11 @@ To build:
 cargo build -r
 ```
 
-Configuration in the Neovim Teamtype plugin (for Lazy):
+### Neovim plugin
+
+Install the [Teamtype Neovim plugin](https://github.com/teamtype/teamtype-nvim).
+
+Configuration (for Lazy):
 
 ```lua
     init = function()
@@ -42,7 +54,9 @@ Configuration in the Neovim Teamtype plugin (for Lazy):
     end
 ```
 
-Open with:
+## Usage
+
+Open any HedgeDoc URL with:
 
 ```
 nvim <url>
